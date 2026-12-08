@@ -8455,6 +8455,22 @@
     <script src="./config.js?v=20260620-real-supabase-key"></script>
     <script src="./services/event-analytics.js?v=20260704-funnel"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  
+    <style>
+      #signupRewardNotice { box-sizing:border-box; width:min(390px,calc(100vw - 32px)); max-height:calc(100dvh - 36px); overflow:auto; margin:auto; padding:0; border:1px solid #f4dce2; border-radius:24px; background:#fff; color:#33242a; box-shadow:0 18px 60px #48232d40; text-align:center; }
+      #signupRewardNotice::backdrop { background:rgba(30,17,25,.48); }
+      #signupRewardNotice .signup-reward-inner { padding:28px 23px 18px; }
+      #signupRewardNotice .signup-reward-gift { width:54px;height:54px;display:grid;place-items:center;margin:0 auto 16px;border-radius:50%;background:#fdf0f3;color:#c54b70;font-size:30px; }
+      #signupRewardNotice h2 { font-size:20px; line-height:1.4; font-weight:750; margin:0 0 20px; }
+      #signupRewardNotice .signup-reward-label { font-size:14px;color:#9a3457;font-weight:650;margin:0; }
+      #signupRewardNotice .signup-reward-count { font-size:30px;line-height:1.25;color:#b43d60;font-weight:800;margin:5px 0 15px; }
+      #signupRewardNotice .signup-reward-description { font-size:14px;line-height:1.6;margin:0 0 8px; }
+      #signupRewardNotice .signup-reward-expiry { font-size:12px;line-height:1.5;color:#71636a;margin:0 0 22px; }
+      #signupRewardNotice button { width:100%;min-height:46px;display:block;border:0;border-radius:14px;cursor:pointer;font:inherit;font-weight:650; }
+      #signupRewardNotice .signup-reward-start { color:white;background:#b43d60;padding:12px; }
+      #signupRewardNotice .signup-reward-later { background:transparent;color:#71636a;font-size:13px;margin-top:5px; }
+      #signupRewardNotice button:focus-visible { outline:3px solid #d991a9;outline-offset:2px; }
+    </style>
   </head>
   <body
     class="bg-background text-on-background font-body-large antialiased min-h-screen flex flex-col items-center relative overflow-x-hidden"
@@ -16643,7 +16659,8 @@
 
       function getRemainingUsesDisplayText(user = currentUser) {
         const remainingUses = getRemainingUses(user);
-        const freeGenerationText = hasFreeGeneration(user) ? " · 무료 제작 이용권 3회 이용 가능" : "";
+        const signupReward = getActiveSignupReward(user);
+        const freeGenerationText = signupReward ? " · 가입 무료 이용권 " + signupReward.remaining + "회 이용 가능" : "";
         if (accountSummaryLoadError && user) {
           const balanceText = remainingUses === null
             ? ""
@@ -18035,6 +18052,78 @@
           clearLoginReturnState();
           hideAuthProcessingOverlay();
           return null;
+        }
+      }
+
+
+      // Signup rewards are real pass entitlements, not legacy free-generation flags.
+      function getActiveSignupReward(user = currentUser, now = Date.now()) {
+        const usage = getCurrentGenerationUsage(user);
+        const passes = usage?.activeEntitlements || usage?.active_entitlements;
+        if (!Array.isArray(passes)) return null;
+        return passes.map(pass => ({
+          id: String(pass?.id || ""),
+          code: String(pass?.productCode || pass?.product_code || ""),
+          total: Number(pass?.totalUses ?? pass?.total_uses),
+          remaining: Number(pass?.remainingUses ?? pass?.remaining_uses),
+          expiresAt: String(pass?.expiresAt || pass?.expires_at || ""),
+        })).find(pass => pass.id && pass.code === "signup_free_3"
+          && Number.isInteger(pass.total) && Number.isInteger(pass.remaining)
+          && pass.remaining > 0 && pass.remaining <= pass.total
+          && Number.isFinite(Date.parse(pass.expiresAt)) && Date.parse(pass.expiresAt) > now) || null;
+      }
+
+      function maybeShowSignupRewardNotice() {
+        if (!currentUser || isAdmin || IS_NICEPAY_REVIEW_MODE || accountSummaryLoadError
+          || generationUsageStatus !== "ready" || currentUser.consentRequired
+          || initialPaymentStatus || isGenerating || !["landing", "home", "editor"].includes(appScreen)) return;
+        const pass = getActiveSignupReward();
+        if (!pass) return;
+        const justSignedUp = authFlowState === "signup-success";
+        // Remind existing customers only if they have not used any of the signup reward.
+        if (!justSignedUp && (pass.remaining !== pass.total || selectedFile || selectedImageDataUrl)) return;
+        const key = "magic_signup_reward_notice_v1:" + getAuthenticatedUserId(currentUser) + ":" + pass.id;
+        const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+        if (!justSignedUp && getStorageItem(key) === today) return;
+        if (document.getElementById("signupRewardNotice")) return;
+
+        const dialog = document.createElement("dialog");
+        if (typeof dialog.showModal !== "function") return;
+        dialog.id = "signupRewardNotice";
+        dialog.setAttribute("aria-labelledby", "signupRewardNoticeTitle");
+        dialog.innerHTML = `
+          <div class="signup-reward-inner">
+            <div class="signup-reward-gift" aria-hidden="true">✦</div>
+            <h2 id="signupRewardNoticeTitle"></h2>
+            <p class="signup-reward-label">무료 제작 이용권</p>
+            <p class="signup-reward-count"></p>
+            <p class="signup-reward-description"></p>
+            <p class="signup-reward-expiry"></p>
+            <button type="button" class="signup-reward-start">지금 무료로 제작하기</button>
+            <button type="button" class="signup-reward-later">나중에 이용하기</button>
+          </div>`;
+        dialog.querySelector("h2").textContent = justSignedUp ? "가입을 축하드립니다!" : "아직 무료 제작 이용권이 남아 있어요!";
+        dialog.querySelector(".signup-reward-count").textContent = pass.remaining + (justSignedUp && pass.remaining === pass.total ? "회 지급 완료" : "회 이용 가능");
+        dialog.querySelector(".signup-reward-description").textContent = "총 " + (pass.remaining * 2) + "장의 AI 웨딩사진을 무료로 제작해 보세요.";
+        const expiry = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" }).format(new Date(pass.expiresAt));
+        dialog.querySelector(".signup-reward-expiry").textContent = "사용기한: " + expiry + " (한국시간)";
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.querySelector(".signup-reward-later").addEventListener("click", () => dialog.close());
+        dialog.querySelector(".signup-reward-start").addEventListener("click", () => {
+          dialog.close();
+          closeAccountMenu();
+          if (appScreen !== "editor") goToPhotoEditor();
+          window.trackEvent?.("signup_reward_notice_start");
+        });
+        document.body.append(dialog);
+        try {
+          dialog.showModal();
+          closeAccountMenu();
+          setStorageItem(key, today);
+          window.trackEvent?.("signup_reward_notice_shown", { remaining_uses: pass.remaining, signup: justSignedUp });
+        } catch (error) {
+          dialog.remove();
+          console.warn("[signup-reward] notice could not open", error);
         }
       }
 
@@ -30254,7 +30343,11 @@ ${modeExample}`;
         pushAppHistoryState("landing", null);
       }
       window.addEventListener("popstate", onPopState);
-      void authStartupCheckPromise?.then(() => recoverActiveGenerationJob("startup"));
+      void authStartupCheckPromise?.then(async () => {
+        // Let generation recovery take precedence over a promotional reminder.
+        await recoverActiveGenerationJob("startup");
+        maybeShowSignupRewardNotice();
+      }).catch(error => console.warn("[signup-reward][startup]", error));
 
       changePhotoButton.addEventListener("click", () => {
         photoInput.click();

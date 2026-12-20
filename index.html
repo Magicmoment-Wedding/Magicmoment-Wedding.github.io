@@ -8471,10 +8471,45 @@
       #signupRewardNotice .signup-reward-later { background:transparent;color:#71636a;font-size:13px;margin-top:5px; }
       #signupRewardNotice button:focus-visible { outline:3px solid #d991a9;outline-offset:2px; }
     </style>
+    <style>
+      #landingFreeGuide {
+        box-sizing: border-box; width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px);
+        margin: auto; padding: clamp(22px, 6vw, 34px); border: 1px solid #f2dce3; border-radius: 24px;
+        overflow: auto; background: #fffafa; color: #291d22; text-align: center;
+        box-shadow: 0 24px 80px rgba(42, 18, 28, .25);
+      }
+      #landingFreeGuide::backdrop { background: rgba(32, 15, 22, .60); }
+      #landingFreeGuide .free-guide-close {
+        position: absolute; inset: 8px 8px auto auto; width: 44px; height: 44px;
+        color: #61474f; font-size: 26px; line-height: 1;
+      }
+      #landingFreeGuide .free-guide-kicker { color: #963652; font-size: 13px; font-weight: 800; }
+      #landingFreeGuide h2 { margin: 8px 0; font-size: clamp(23px, 6vw, 28px); font-weight: 800; line-height: 1.3; }
+      #landingFreeGuide p { margin: 0; }
+      #landingFreeGuide .free-guide-description { margin: 10px 0 20px; color: #5e4a53; font-size: 14px; line-height: 1.6; }
+      #landingFreeGuide .free-guide-action {
+        display: block; width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #ddbcc7;
+        border-radius: 12px; color: #68354a; background: #fff; font-size: 15px; font-weight: 750;
+      }
+      #landingFreeGuide .free-guide-primary { margin-bottom: 8px; background: #a63859; border-color: #a63859; color: #fff; }
+      #landingFreeGuide .free-guide-photo-note { margin: 7px 0 2px; color: #5e4a53; font-size: 12px; line-height: 1.5; }
+      #landingFreeGuide .free-guide-login { min-height: 44px; color: #68354a; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+      #landingFreeGuide button:focus-visible { outline: 3px solid #8d3655; outline-offset: 3px; }
+    </style>
   </head>
   <body
     class="bg-background text-on-background font-body-large antialiased min-h-screen flex flex-col items-center relative overflow-x-hidden"
   >
+    <dialog id="landingFreeGuide" aria-labelledby="landingFreeGuideTitle" aria-describedby="landingFreeGuideDescription">
+      <button type="button" class="free-guide-close" aria-label="무료 제작 안내 닫기" data-free-guide-action="close">×</button>
+      <p class="free-guide-kicker">신규 가입 혜택</p>
+      <h2 id="landingFreeGuideTitle">웨딩사진, 무료로 바꿔보세요</h2>
+      <p class="free-guide-description" id="landingFreeGuideDescription">신규 가입 시 무료 제작 이용권 3회를 드려요. 이용권은 지급일로부터 1개월간 사용할 수 있어요.</p>
+      <button type="button" class="free-guide-action free-guide-primary" data-free-guide-action="signup" autofocus>가입하고 무료로 시작하기</button>
+      <button type="button" class="free-guide-action" data-free-guide-action="photo">사진 먼저 고르기</button>
+      <p class="free-guide-photo-note">사진을 먼저 고를 수 있고, 제작은 로그인 후 진행돼요.</p>
+      <button type="button" class="free-guide-login" data-free-guide-action="login">이미 계정이 있나요? 로그인</button>
+    </dialog>
     <main class="app-shell relative z-10">
       <section class="screen-panel landing-page" id="landingScreen">
         <div class="landing-top-stack landing-fixed-top" id="landingTopStack">
@@ -13179,6 +13214,8 @@
         const labelText = hasUser ? "편집하러 가기" : "무료로 시작하기";
         const label = landingHeroStartButton?.querySelector("span:first-of-type");
         if (label) label.textContent = labelText;
+        if (hasUser) landingHeroStartButton?.removeAttribute("aria-haspopup");
+        else landingHeroStartButton?.setAttribute("aria-haspopup", "dialog");
       }
 
       function syncAuthUi() {
@@ -28927,9 +28964,7 @@ ${modeExample}`;
           }
           syncLandingFixedTopOffset();
         });
-        landingPromoBanner.addEventListener("click", () => {
-          handleLandingSignupStartClick(landingHeaderStartButton);
-        });
+        landingPromoBanner.addEventListener("click", handleLandingFreeStartClick);
         syncLandingFixedTopOffset();
       }
 
@@ -29256,7 +29291,12 @@ ${modeExample}`;
 
       function handleLandingFreeStartClick() {
         window.trackEvent?.("cta_click_free_start");
-        goToPhotoEditor();
+        const guide = document.getElementById("landingFreeGuide");
+        if (getAuthenticatedUserId(currentUser) || typeof guide?.showModal !== "function") {
+          goToPhotoEditor();
+          return;
+        }
+        if (!guide.open) guide.showModal();
       }
 
       function handleLandingAuthButtonClick() {
@@ -30059,6 +30099,19 @@ ${modeExample}`;
       landingAuthButton?.addEventListener("click", handleLandingAuthButtonClick);
       landingHeaderStartButton?.addEventListener("click", () => handleLandingSignupStartClick(landingHeaderStartButton));
       landingHeroStartButton?.addEventListener("click", handleLandingFreeStartClick);
+      document.getElementById("landingFreeGuide")?.addEventListener("click", (event) => {
+        const action = event.target.closest("[data-free-guide-action]")?.dataset.freeGuideAction;
+        if (!action) return;
+        event.currentTarget.close();
+        if (action === "close") return;
+        if (action === "photo" || getAuthenticatedUserId(currentUser)) {
+          goToPhotoEditor();
+          return;
+        }
+        if (action === "signup" || action === "login") {
+          openLoginModal(landingHeroStartButton, { tab: action, returnView: "editor" });
+        }
+      });
       landingHeroResultsButton?.addEventListener("click", () => {
         // Open the actual Style Gallery instead of scrolling to premium samples.
         navigateToScreen("gallery");

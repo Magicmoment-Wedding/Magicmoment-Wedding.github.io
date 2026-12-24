@@ -8506,6 +8506,20 @@
       #landingFreeGuide .free-guide-photo-note { margin: 7px 0 2px; color: #5e4a53; font-size: 12px; line-height: 1.5; }
       #landingFreeGuide .free-guide-login { min-height: 44px; color: #68354a; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
       #landingFreeGuide button:focus-visible { outline: 3px solid #8d3655; outline-offset: 3px; }
+
+      #lowVolumeUploadNotice {
+        box-sizing: border-box; width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px);
+        margin: auto; padding: clamp(22px, 6vw, 32px); border: 1px solid #f2dce3; border-radius: 24px;
+        overflow: auto; background: #fffafa; color: #291d22; text-align: center;
+        box-shadow: 0 24px 80px rgba(42, 18, 28, .25);
+      }
+      #lowVolumeUploadNotice::backdrop { background: rgba(32, 15, 22, .60); }
+      #lowVolumeUploadNotice h2 { margin: 0 0 14px; font-size: clamp(20px, 5vw, 24px); font-weight: 800; line-height: 1.4; word-break: keep-all; overflow-wrap: break-word; text-wrap: balance; }
+      #lowVolumeUploadNotice p { margin: 0 0 20px; color: #5e4a53; font-size: 14px; line-height: 1.65; word-break: keep-all; overflow-wrap: break-word; text-wrap: balance; }
+      #lowVolumeUploadNotice button { display: block; width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #ddbcc7; border-radius: 12px; color: #68354a; background: #fff; font-size: 15px; font-weight: 750; }
+      #lowVolumeUploadNotice #lowVolumeReselect { margin-bottom: 8px; background: #a63859; border-color: #a63859; color: #fff; }
+      #lowVolumeUploadNotice button:focus-visible { outline: 3px solid #8d3655; outline-offset: 3px; }
+
     </style>
   </head>
   <body
@@ -8520,6 +8534,12 @@
       <button type="button" class="free-guide-action" data-free-guide-action="photo">사진 먼저 고르기</button>
       <p class="free-guide-photo-note">사진을 먼저 고를 수 있고, 제작은 로그인 후 진행돼요.</p>
       <button type="button" class="free-guide-login" data-free-guide-action="login">이미 계정이 있나요? 로그인</button>
+    </dialog>
+    <dialog id="lowVolumeUploadNotice" aria-labelledby="lowVolumeUploadTitle" aria-describedby="lowVolumeUploadDescription">
+      <h2 id="lowVolumeUploadTitle">지금 업로드한 사진은 저용량 사진입니다</h2>
+      <p id="lowVolumeUploadDescription">원본 얼굴과 다르게 표현될 수 있어요.<br><br>얼굴이 잘 보이는 고화질 원본 사진을 사용하면 더 자연스러운 결과를 얻을 수 있어요.</p>
+      <button type="button" id="lowVolumeReselect" autofocus>사진 다시 선택</button>
+      <button type="button" id="lowVolumeContinue">그대로 진행</button>
     </dialog>
     <main class="app-shell relative z-10">
       <section class="screen-panel landing-page" id="landingScreen">
@@ -23483,6 +23503,36 @@
         };
       }
 
+
+      // Advisory only: low file volume is a heuristic, not a definitive quality measurement.
+      const LOW_VOLUME_UPLOAD_BYTES = 500 * 1024;
+
+      function shouldWarnLowVolumeUpload(file) {
+        return Number.isFinite(file?.size) && file.size > 0 && file.size < LOW_VOLUME_UPLOAD_BYTES;
+      }
+
+      function showLowVolumeUploadNotice(file) {
+        if (file !== selectedFile || !shouldWarnLowVolumeUpload(file)) return;
+        const notice = document.getElementById("lowVolumeUploadNotice");
+        if (typeof notice?.showModal === "function") {
+          if (!notice.open) notice.showModal();
+        } else {
+          showViewportAlert("원본 얼굴과 다르게 표현될 수 있어요. 얼굴이 잘 보이는 고화질 원본 사진을 사용하면 더 자연스러운 결과를 얻을 수 있어요.", { title: "지금 업로드한 사진은 저용량 사진입니다" });
+        }
+      }
+
+      document.getElementById("lowVolumeReselect")?.addEventListener("click", () => {
+        document.getElementById("lowVolumeUploadNotice")?.close();
+        // The selectedFile and local preview are retained if the picker is cancelled.
+        photoInput.value = "";
+        photoInput.click();
+      });
+
+      document.getElementById("lowVolumeContinue")?.addEventListener("click", () => {
+        document.getElementById("lowVolumeUploadNotice")?.close();
+        // Continue to the existing editor/analysis flow; do not start generation automatically.
+      });
+
       function getSelectedFileWarnings(file) {
         const warnings = [];
         if (isHeicOrHeifFile(file)) {
@@ -30734,6 +30784,9 @@ ${modeExample}`;
       photoInput.addEventListener("change", async (event) => {
         event.stopPropagation();
         selectedFile = event.target.files[0];
+        const fileAtSelection = selectedFile;
+        const lowVolumeNotice = document.getElementById("lowVolumeUploadNotice");
+        if (lowVolumeNotice?.open) lowVolumeNotice.close();
         console.log("선택된 파일:", selectedFile);
 
         if (!selectedFile) {
@@ -30783,7 +30836,9 @@ ${modeExample}`;
           sizeMB: selectedFileInfo.sizeMB,
         });
         try {
-          selectedImageDataUrl = await readFileAsDataUrl(selectedFile);
+          const previewDataUrl = await readFileAsDataUrl(fileAtSelection);
+          if (selectedFile !== fileAtSelection) return;
+          selectedImageDataUrl = previewDataUrl;
           captureFromSampleOriginalPreview(selectedImageDataUrl);
           if (isPhotoRecommendationFlowActive()) {
             clearTemporaryRecommendationPreviewTimer();
@@ -30800,6 +30855,7 @@ ${modeExample}`;
           }
           window.trackEvent?.("photo_upload_success");
         } catch (error) {
+          if (selectedFile !== fileAtSelection) return;
           selectedImageDataUrl = "";
           clearFromSampleOriginalPreview();
           if (isPhotoRecommendationFlowActive()) {
@@ -30827,6 +30883,8 @@ ${modeExample}`;
         const selectedFileWarnings = getSelectedFileWarnings(selectedFile);
         if (selectedFileWarnings.length) {
           showError(selectedFileWarnings.join("\n"), { title: "업로드 안내" });
+        } else if (selectedImageDataUrl) {
+          showLowVolumeUploadNotice(fileAtSelection);
         }
         console.log("[client][grok-edit] upload ready:", {
           fileName: selectedFile.name,
